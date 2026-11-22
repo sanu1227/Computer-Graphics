@@ -223,7 +223,60 @@ def extra(id, title, blocks, use, change, caution, arguments=(), related=()):
                 use=use, change=change, caution=caution, arguments=arguments, related=related)
 
 
+PENDULUM_MOTION = clean("""
+struct PendulumMotion {
+    bool running=false;
+    float seconds=0;
+
+    void SetRunning(bool start)
+    {
+        running=start;
+        if(!running) seconds=0; // 정지하면 각도도 0도로 복귀합니다.
+    }
+    void Update(float dt)
+    {
+        if(running) seconds+=dt;
+    }
+    float Angle(float amplitude, float angularSpeed) const
+    {
+        return amplitude*std::sin(angularSpeed*seconds);
+    }
+};
+""")
+
+
 EXTRAS = [
+    extra("A09", "두 부품 독립 왕복·시작·정지하면 원위치", {
+        "G": PENDULUM_MOTION + "\n\nPendulumMotion leftMotion, rightMotion;",
+        "R": """
+        use2D=false;
+        leftMotion=PendulumMotion{};
+        rightMotion=PendulumMotion{};
+        """, "K": """
+        if(action==GLFW_PRESS) {
+            if(key==GLFW_KEY_1) leftMotion.SetRunning(true);
+            if(key==GLFW_KEY_2) leftMotion.SetRunning(false);
+            if(key==GLFW_KEY_3) rightMotion.SetRunning(true);
+            if(key==GLFW_KEY_4) rightMotion.SetRunning(false);
+        }
+        """, "U": """
+        leftMotion.Update(dt);
+        rightMotion.Update(dt);
+        """, "D": """
+        const float hingeY=2.2f, length=1.0f;
+        glm::mat4 left=T({-1.4f,hingeY,0})*R(leftMotion.Angle(60.0f,2.6f),{1,0,0});
+        glm::mat4 right=T({1.4f,hingeY,0})*R(rightMotion.Angle(60.0f,2.6f),{1,0,0});
+        Box(T({0,hingeY+0.1f,0})*S({3,0.2f,0.5f}),Blue);
+        Box(left*T({0,-length/2,0})*S({0.2f,length,0.2f}),Red);
+        Box(right*T({0,-length/2,0})*S({0.2f,length,0.2f}),Green);
+        """},
+        "1/2는 왼쪽, 3/4는 오른쪽 부품의 시작/정지입니다. 부품마다 시간과 실행 상태를 따로 둡니다.",
+        "60은 한쪽 최대각(도), 2.6은 사인 함수의 각속도(라디안/초)입니다. hingeY는 부품 윗끝 높이, length는 부품 전체 길이입니다.",
+        "기존 코드에 연결할 때는 예제 D 대신 각 부품의 기존 모델에 Angle 결과를 사용합니다. X02에는 PendulumMotion이 포함되어 있습니다. 함께 사용할 때 구조체 정의는 전역에 한 번만 둡니다.",
+        [("motion.SetRunning(start)", [("start", "true면 진행, false면 시간을 0초로 돌려 원래 각도로 복귀합니다.")]),
+         ("motion.Update(dt)", [("dt", "지난 프레임에서 흐른 시간(초)입니다. 실행 중일 때만 누적됩니다.")]),
+         ("motion.Angle(amplitude, angularSpeed)", [("amplitude", "왕복하는 한쪽 최대각(도)입니다."), ("angularSpeed", "사인 함수의 각속도(라디안/초)입니다. 2.6이면 한 주기는 약 2.42초입니다.")])],
+        ("A02","T05","X02")),
     extra("L01", "선택 조명 켜기·끄기·위치·색", {
         "R": """
         use2D=false; lightingEnabled=true; lightOn=true; pointLight=true;
@@ -322,20 +375,23 @@ EXTRAS = [
         "seesawAngle=판 기울기, assemblyAngle=전체 Y축 각도, pivot=판의 회전 중심. S의 세 값은 전체 가로·높이·깊이입니다.",
         "고정 바닥에는 whole/tilt를 붙이지 않습니다. 받침대에는 whole만, 판·손잡이에는 whole*tilt를 한 번씩 붙입니다. 자동 왕복은 A02의 waveAngle을 seesawAngle 대신 사용합니다."),
     extra("X02", "팔 끝 위치 따라가기·손 수평 유지·선택 이동", {
-        "G": """
-        const float cranePivotY=2.8f;   // 위 몸체의 회전축 높이
-        const float craneArmLength=1.5f;
-        const float craneOuterX=2.4f;   // 0단계에서 중심과 팔 사이 거리
-        const float craneStepX=0.24f;   // 한 단계 안쪽으로 이동하는 거리
+        "G": PENDULUM_MOTION + "\n\n" + clean("""
+        const float craneBaseHeight=0.2f;
+        const float cranePivotY=2.3f;   // 위 몸체 중심의 회전축 높이
+        const float craneBeamHeight=0.2f;
+        const float craneArmLength=1.0f;
+        const float craneOuterX=1.4f;   // 0단계에서 중심과 팔 사이 거리
+        const float craneStepX=0.12f;   // 한 단계 안쪽으로 이동하는 거리
         struct CraneArm {
             int inward=0;              // 0=가장 바깥, 5=다섯 칸 안쪽
-            bool swinging=false;
-            float time=0;
+            PendulumMotion motion;
         };
         CraneArm craneArms[2];
         int craneSelected=0;           // 0=왼쪽, 1=오른쪽
         float craneYaw=0, craneSpread=0;
         bool craneCameraOrbit=false;
+        bool craneToggleRotation=false; // true: 5/6을 한 번 눌러 시작하고 같은 키로 정지
+        int craneYawCommand=0;         // 토글 모드의 회전 방향: -1, 0, 1
 
         glm::mat4 CraneBeam()
         {
@@ -347,9 +403,9 @@ EXTRAS = [
             const auto& arm=craneArms[index];
             float side=index==0 ? -1.0f : 1.0f;
             float x=side*(craneOuterX-craneStepX*arm.inward);
-            // 위 몸체가 기울어도 팔의 시작점은 몸체 위의 해당 점에 남습니다.
-            glm::vec3 anchor(CraneBeam()*glm::vec4(x,0,0,1));
-            float swing=arm.swinging ? 60.0f*std::sin(2.6f*arm.time) : 0.0f;
+            // 위 몸체 아랫면에 붙은 점을 월드 위치로 바꿉니다.
+            glm::vec3 anchor(CraneBeam()*glm::vec4(x,-craneBeamHeight/2,0,1));
+            float swing=arm.motion.Angle(60.0f,2.6f);
             return T(anchor)*R(craneYaw,{0,1,0})*R(side*craneSpread,{0,0,1})*R(swing,{1,0,0});
         }
         glm::mat4 CraneHandFrame(glm::mat4 armFrame)
@@ -358,31 +414,37 @@ EXTRAS = [
             glm::vec3 handPosition(armFrame*glm::vec4(0,-craneArmLength,0,1));
             return T(handPosition)*R(craneYaw,{0,1,0});
         }
-        void UpdateCraneMotion(float dt, int direction)
+        void UpdateCraneMotion(float dt, int heldDirection)
         {
+            int direction=craneToggleRotation ? craneYawCommand : heldDirection;
             craneYaw+=55.0f*direction*dt;
-            float spreadTarget=direction==0 ? 0.0f : 20.0f;
+            float spreadTarget=heldDirection==0 ? 0.0f : 20.0f;
             float maxStep=100.0f*dt;
             craneSpread+=std::clamp(spreadTarget-craneSpread,-maxStep,maxStep);
             for(auto& arm : craneArms)
-                if(arm.swinging) arm.time+=dt;
+                arm.motion.Update(dt);
         }
-        """, "R": """
+        """), "R": """
         use2D=false;
         craneArms[0]=CraneArm{};
         craneArms[1]=CraneArm{};
         craneSelected=0;
         craneYaw=craneSpread=0;
+        craneYawCommand=0;
         craneCameraOrbit=false;
         eye={5.5f,4,9};
         target={0,1.4f,0};
         cameraUp={0,1,0};
         """, "K": """
         if(action==GLFW_PRESS) {
-            if(key==GLFW_KEY_1) craneArms[0].swinging=true;
-            if(key==GLFW_KEY_2) craneArms[0]=CraneArm{craneArms[0].inward,false,0};
-            if(key==GLFW_KEY_3) craneArms[1].swinging=true;
-            if(key==GLFW_KEY_4) craneArms[1]=CraneArm{craneArms[1].inward,false,0};
+            if(key==GLFW_KEY_1) craneArms[0].motion.SetRunning(true);
+            if(key==GLFW_KEY_2) craneArms[0].motion.SetRunning(false);
+            if(key==GLFW_KEY_3) craneArms[1].motion.SetRunning(true);
+            if(key==GLFW_KEY_4) craneArms[1].motion.SetRunning(false);
+            if(craneToggleRotation && (key==GLFW_KEY_5 || key==GLFW_KEY_6)) {
+                int direction=key==GLFW_KEY_5 ? 1 : -1;
+                craneYawCommand=craneYawCommand==direction ? 0 : direction;
+            }
             if(key==GLFW_KEY_L) craneSelected=0;
             if(key==GLFW_KEY_R) craneSelected=1;
 
@@ -410,23 +472,26 @@ EXTRAS = [
             eye=target+glm::vec3(R(40.0f*dt,{0,1,0})*glm::vec4(eye-target,0));
         """, "D": """
         Box(T({0,-0.1f,0})*S({12,0.2f,10}),Green); // 바닥 윗면 y=0
-        Box(R(craneYaw,{0,1,0})*T({0,cranePivotY/2,0})*S({0.48f,cranePivotY,0.6f}),Blue);
-        Box(CraneBeam()*S({5.4f,0.2f,0.32f}),Yellow);
+        Box(T({0,craneBaseHeight/2,0})*S({1,craneBaseHeight,0.5f}),Yellow); // 받침대
+        float columnHeight=cranePivotY-craneBeamHeight/2-craneBaseHeight;
+        glm::mat4 column=R(craneYaw,{0,1,0})*T({0,craneBaseHeight+columnHeight/2,0});
+        Box(column*S({0.3f,columnHeight,0.3f}),Yellow);
+        Box(CraneBeam()*S({3,craneBeamHeight,0.5f}),Blue);
         for(int i=0; i<2; ++i) {
             glm::mat4 arm=CraneArmFrame(i);
-            Box(arm*T({0,-craneArmLength/2,0})*S({0.12f,craneArmLength,0.12f}),Red);
+            Box(arm*T({0,-craneArmLength/2,0})*S({0.2f,craneArmLength,0.2f}),Red);
             // 손의 윗면이 팔 끝과 닿도록 손 두께의 절반만큼 내립니다.
             Box(CraneHandFrame(arm)*T({0,-0.05f,0})*S({0.85f,0.1f,0.55f}),
                 i==craneSelected ? Yellow : Blue);
         }
         """},
         "1차 저울형 크레인에서 나온 계층 변환 조합입니다. 1/2, 3/4는 각 팔 시작/수직 복귀, L/R은 선택, →/←는 안쪽/바깥쪽 한 칸입니다. 5/6을 누르는 동안 기둥이 돌고 팔이 벌어집니다. 놓으면 기둥은 멈추고 팔이 오므라듭니다. +/-는 카메라 Z 이동, O는 카메라 공전, S는 초기화, Q는 종료입니다.",
-        "craneArmLength=팔 길이, cranePivotY=기둥 높이, craneStepX=한 칸 거리, 3=한 단계당 몸체 기울기(도), 60=팔의 왕복 최대각, 20=팔이 벌어지는 최대각. craneOuterX에서 다섯 칸을 빼도 양수여야 팔이 중심을 넘지 않습니다.",
-        "팔이 붙는 위치는 몸체 행렬로 계산하고, 팔의 방향에는 몸체 기울기를 전달하지 않아 정지 시 아래를 향합니다. 손에는 팔의 끝점과 전체 Y축 회전만 전달합니다. 회전축을 계산하는 행렬에는 도형 크기 S를 곱하지 않습니다. Q/S/O 등을 다른 기능과 합칠 때 키 역할을 확인하세요.",
+        "cranePivotY는 위 몸체 중심 높이, craneBeamHeight는 위 몸체의 두께, craneArmLength는 팔 길이입니다. craneStepX는 이동 한 칸입니다. 다섯 칸을 이동해도 중심을 넘지 않게 값을 정합니다. craneToggleRotation을 true로 바꾸면 5/6의 회전은 같은 키로 정지합니다. 팔이 벌어지는 시간은 실제 키를 누른 시간에 따릅니다.",
+        "도형은 제출 코드의 몸체 높이 2.3, 두께 0.2, 팔 길이 1.0을 사용합니다. 초기 팔 관절은 몸체 아랫면 y=2.2입니다. 두 팔은 각자의 motion을 읽고, 손에는 팔의 끝점과 전체 Y축 회전만 전달합니다. Q/S/O를 다른 기능과 합칠 때 키 역할을 확인하세요.",
         [("CraneArmFrame(index)", [("index", "0은 왼쪽 팔, 1은 오른쪽 팔입니다. 반환값은 길이 배율을 곱하기 전 팔의 관절 행렬입니다.")]),
          ("CraneHandFrame(armFrame)", [("armFrame", "CraneArmFrame이 만든 행렬입니다. 팔의 아랫면 위치를 구한 뒤 Y축 방향만 적용합니다.")]),
-         ("UpdateCraneMotion(dt, direction)", [("dt", "지난 프레임부터 흐른 시간(초)입니다."), ("direction", "+1은 양의 Y축 회전, -1은 음의 회전, 0은 정지 및 팔 복귀입니다.")])],
-        ("T05","T08","I02","P04")),
+         ("UpdateCraneMotion(dt, heldDirection)", [("dt", "지난 프레임부터 흐른 시간(초)입니다."), ("heldDirection", "5만 누르면 +1, 6만 누르면 -1, 두 값이 같으면 0입니다. 토글 모드에서는 craneYawCommand가 회전 방향을 정합니다.")])],
+        ("A09","T05","T08","I02","P04")),
     extra("X03", "그네 진자·전체 Y축 회전·가까워지면 크기 축소", {
         "G": """
         const glm::vec3 swingPivot(0,2.7f,0); // 줄 위쪽, 회전축이 지나는 점
@@ -500,7 +565,7 @@ HEADER = clean("""
 단일 CPP 시험 참고서 — 변환 중심 / 조명 선택 / 오프라인 복사 가능
 
 가져갈 파일: ExamReference.cpp 하나입니다. 주석 자료와 실행용 기본 코드가 함께 있습니다.
-준비 범위: 기존 기능 57개, 조명 4개, 변환 조합 3개.
+준비 범위: 기존 기능 57개, 독립 왕복 A09, 조명 4개, 변환 조합 3개.
 그대로 실행하면 노란 상자 하나가 보입니다. Esc 종료, F5 초기화입니다.
 환경: 기존 수업의 C++17 이상 / x64 / OpenGL 3.3 / GLFW / GLEW / GLM.
 링크 라이브러리: opengl32.lib, glew32.lib, glfw3.lib.
@@ -538,6 +603,21 @@ U = 작업 OnUpdate: 시간에 따른 상태 변경. D = 작업 OnDraw: 그리�
   줄·좌석·사람에는 같은 경첩 행렬을 적용. 좌석 중심의 월드 위치로 작은 상자의 크기를 계산합니다.
   P/S는 진자 시작/정지, +/-는 진폭, Y/Shift+Y는 전체 반대 방향 회전입니다.
   새 문제에서는 먼저 회전축, 같이 움직일 부품, 고정할 부품을 적고 키는 문제에 맞춰 배정하세요.
+
+[제출 코드에서 다시 확인할 순서]
+1. 고정 장면부터 그립니다. 제출 코드처럼 Box(T(중심)*S(전체크기),색)로 몸체·팔·손을 배치합니다.
+2. 팔의 윗끝을 회전축으로 잡습니다. 팔 중심 y=1.7, 길이 1.0이므로 윗끝은 1.7+1.0/2=2.2입니다.
+   제출 코드의 pivot.y=1.7은 팔 중심이라 흔들면 윗끝이 몸체에서 벗어납니다. X02의 CraneArmFrame을 참고하세요.
+3. 왼팔부터 '눌렀을 때 상태 변경, Update에서 시간 누적, Draw에서 각도 사용'을 연결합니다.
+   제출 코드에서는 center2가 D/U에서 사용되지 않았고, tilt/tilt2가 둘 다 waveAngle을 읽었습니다.
+   A09에서 1/2를 먼저 시험한 뒤 3/4를 붙입니다. 1을 눌렀을 때 오른팔은 그대로, 2를 누르면 왼팔은 수직인지 봅니다.
+4. 손은 팔 끝 위치를 계산해 그립니다. 손 방향에는 Y축 회전만 넣으면 팔이 흔들려도 수평입니다.
+   X02의 CraneHandFrame이 계산한 위치에서 손 두께의 절반을 내리면 손 윗면이 팔 끝에 닿습니다.
+5. 5/6과 S를 확인합니다. 제출 코드의 center는 5/6에서 true만 되므로 회전 정지 입력이 없었습니다.
+   X02는 누르는 동안 회전합니다. 토글이 필요하면 craneToggleRotation을 true로 바꿉니다.
+   S/F5에서 두 팔 시간과 실행 상태, 전체 회전, 선택, 단계, 카메라를 함께 초기화합니다.
+6. 카메라 명령을 구분합니다. O 공전은 target 고정, eye만 회전. P03의 제자리 회전은 eye 고정, target만 회전.
+   두 값을 같이 더하면 P02처럼 카메라와 시선이 같이 이동합니다. 크레인의 +/-는 eye.z만 변경합니다.
 
 [변환 공식 — 오른쪽부터 적용]
 T(position)*R(angle,axis)*S(size) : 크기 변경 후 자기 중심 회전, 마지막에 배치.

@@ -97,23 +97,43 @@ Require(glm::length(glm::vec3(tilt*glm::vec4(pivot,1))-pivot)<0.001f,"hinge stay
 float referenceDistance=glm::length(glm::vec3(1.2f,1.8f,0)-pivot);
 Require(Near(glm::length(glm::vec3(tilt*glm::vec4(1.2f,1.8f,0,1))-pivot),referenceDistance),"handle follows rigid tilt");
 
+// 저장한 실행 상태가 각 팔에 독립적으로 적용되는지 확인합니다.
+A09::OnReset();
+A09::OnKey(GLFW_KEY_1,GLFW_PRESS,0);
+A09::OnUpdate(0.4f);
+Require(A09::leftMotion.Angle(60,2.6f)>30 && Near(A09::rightMotion.Angle(60,2.6f),0),
+        "only left arm starts");
+A09::OnKey(GLFW_KEY_3,GLFW_PRESS,0);
+A09::OnUpdate(0.1f);
+float rightSeconds=A09::rightMotion.seconds;
+A09::OnKey(GLFW_KEY_2,GLFW_PRESS,0);
+A09::OnUpdate(0.2f);
+Require(Near(A09::leftMotion.Angle(60,2.6f),0) && Near(A09::rightMotion.seconds,rightSeconds+0.2f),
+        "left arm returns without affecting right arm");
+
 // 크레인의 왼쪽을 안쪽 끝까지 이동하면 왼쪽 관절이 올라갑니다.
 X02::OnReset();
+float beamBottom=X02::cranePivotY-X02::craneBeamHeight/2;
+Require(Near(X02::CraneArmFrame(0)[3].y,beamBottom) &&
+        Near(X02::CraneArmFrame(1)[3].y,beamBottom),"crane initial pivot at beam underside");
 for(int i=0;i<8;++i) X02::OnKey(GLFW_KEY_RIGHT,GLFW_PRESS,0);
 Require(X02::craneArms[0].inward==5 && X02::craneArms[1].inward==0,"crane selected step clamp");
-Require(X02::CraneArmFrame(0)[3].y>X02::cranePivotY &&
-        X02::CraneArmFrame(1)[3].y<X02::cranePivotY,"crane front beam tilt");
+Require(X02::CraneArmFrame(0)[3].y>beamBottom &&
+        X02::CraneArmFrame(1)[3].y<beamBottom,"crane front beam tilt");
 X02::OnKey(GLFW_KEY_1,GLFW_PRESS,0);
 X02::UpdateCraneMotion(0.2f,-1);
 Require(Near(X02::craneSpread,20) && Near(X02::craneYaw,-11),"crane spreads while rotating");
 glm::mat4 arm=X02::CraneArmFrame(0), hand=X02::CraneHandFrame(arm);
+float armX=-X02::craneOuterX+X02::craneStepX*5;
+glm::vec3 attached(X02::CraneBeam()*glm::vec4(armX,-X02::craneBeamHeight/2,0,1));
+Require(glm::length(glm::vec3(arm[3])-attached)<0.001f,"moving arm remains attached below beam");
 Require(glm::length(glm::vec3(hand[3])-glm::vec3(arm*glm::vec4(0,-X02::craneArmLength,0,1)))<0.001f,
         "hand connects to moving tip");
 Require(glm::length(glm::vec3(hand[1])-glm::vec3(0,1,0))<0.001f,"hand stays horizontal");
 X02::UpdateCraneMotion(0.2f,0);
 Require(Near(X02::craneSpread,0) && Near(X02::craneYaw,-11),"crane release returns spread only");
 X02::OnKey(GLFW_KEY_2,GLFW_PRESS,0);
-Require(!X02::craneArms[0].swinging && X02::craneArms[0].inward==5 &&
+Require(!X02::craneArms[0].motion.running && X02::craneArms[0].inward==5 &&
         glm::length(glm::vec3(X02::CraneArmFrame(0)[1])-glm::vec3(0,1,0))<0.001f,"crane stop restores vertical");
 glm::vec3 initialEye=eye;
 X02::OnKey(GLFW_KEY_EQUAL,GLFW_PRESS,GLFW_MOD_SHIFT);
@@ -125,6 +145,19 @@ Require(Near(glm::length(eye-target),cameraRadius) && glm::length(eye-initialEye
         "crane camera orbit preserves radius");
 X02::OnKey(GLFW_KEY_S,GLFW_PRESS,0);
 Require(Near(X02::craneYaw,0) && X02::craneArms[0].inward==0 && !X02::craneCameraOrbit,"crane reset");
+X02::craneToggleRotation=true;
+X02::OnKey(GLFW_KEY_5,GLFW_PRESS,0);
+X02::UpdateCraneMotion(0.2f,1);
+X02::OnKey(GLFW_KEY_5,GLFW_RELEASE,0);
+X02::UpdateCraneMotion(0.2f,0);
+Require(Near(X02::craneYaw,22) && Near(X02::craneSpread,0),"toggle yaw persists but spread stops on release");
+X02::OnKey(GLFW_KEY_5,GLFW_PRESS,0);
+X02::UpdateCraneMotion(0.2f,0);
+Require(Near(X02::craneYaw,22) && X02::craneYawCommand==0,"same key stops toggle yaw");
+X02::OnKey(GLFW_KEY_6,GLFW_PRESS,0);
+X02::OnKey(GLFW_KEY_S,GLFW_PRESS,0);
+Require(X02::craneYawCommand==0 && Near(X02::craneYaw,0),"reset clears the latched rotation");
+X02::craneToggleRotation=false;
 
 // 그네가 가까울 때 작고, 멀어지면 커집니다. 전체 회전은 이 거리 관계를 유지합니다.
 X03::OnReset();
@@ -202,4 +235,4 @@ for number in ("01", "02"):
     subprocess.run([powershell, "-NoProfile", "-File", str(WORK / "build-check.ps1"),
                     "-Number", number, "-RunChecks"], check=True)
 print((WORK / ".validation" / "02_lighting_composition" / "check.log").read_text(encoding="utf-8-sig").strip())
-print("PASS: 단일 CPP 빌드/숨김 실행, 기존 57개 기능과 4개 조합, 조명 4개 및 변환 조합 3개")
+print("PASS: 단일 CPP 빌드/숨김 실행, 기존 57개 기능과 4개 조합, 독립 왕복, 조명 4개 및 변환 조합 3개")

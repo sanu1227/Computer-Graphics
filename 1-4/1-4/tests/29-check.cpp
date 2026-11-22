@@ -58,6 +58,94 @@ void CheckGeometry(const std::vector<Vertex>& vertices)
     Check(normals, "Normals must have unit length");
     Check(winding, "Triangles must be nondegenerate and face outward");
 }
+void CheckCamera(GLFWwindow* window)
+{
+    ResetObjects();
+    glm::vec3 initialEye = cameraPosition;
+    auto initial = Frame("camera-default");
+    auto inside = [](glm::vec3 position) {
+        glm::vec4 clip = GetProjectionTransform() * GetViewTransform() * glm::vec4(position,1);
+        return clip.w > 0 && std::abs(clip.x) < clip.w*.98f && std::abs(clip.y) < clip.w*.98f;
+    };
+    bool framed = inside(GetLightPosition());
+    for (float x : {-FloorHalfSize,FloorHalfSize})
+        for (float z : {-FloorHalfSize,FloorHalfSize}) framed &= inside({x,0,z});
+    for (int angle = 0; angle < 360; angle += 10)
+        for (int i = 0; i < 3; ++i)
+        {
+            planetAngles[i] = static_cast<float>(angle);
+            for (glm::vec3 axis : {glm::vec3(1,0,0),glm::vec3(0,1,0),glm::vec3(0,0,1)})
+                for (float sign : {-1.0f,1.0f}) framed &= inside(GetPlanetPosition(i)+axis*planetRadii[i]*sign);
+        }
+    Check(framed, "Default camera must frame the full floor, light and all three complete orbits");
+    ResetObjects();
+    CursorPositionCallback(window,500,400);
+    Check(cameraPosition == initialEye, "Moving the mouse without dragging must not change the view");
+    MouseButtonCallback(window,GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS,0);
+    double startX = previousCursorX, startY = previousCursorY;
+    CursorPositionCallback(window,startX,startY);
+    Check(glm::length(cameraPosition-initialEye)<.001f, "Starting a drag must not jump the camera");
+    CursorPositionCallback(window,startX+120,startY+40);
+    Check(glm::length(cameraPosition-initialEye)>1 && Near(glm::length(cameraPosition-cameraTarget),cameraDistance),
+          "Dragging must orbit around a fixed target without changing distance");
+    Check(DifferentPixels(initial,Frame("camera-drag"))>10000, "Dragging must visibly change the scene viewpoint");
+    glm::vec3 dragEye = cameraPosition;
+    MouseButtonCallback(window,GLFW_MOUSE_BUTTON_LEFT,GLFW_RELEASE,0);
+    CursorPositionCallback(window,startX+240,startY+80);
+    Check(cameraPosition == dragEye, "Releasing the mouse must stop orbiting");
+    MouseButtonCallback(window,GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS,0);
+    WindowFocusCallback(window,GLFW_FALSE);
+    CursorPositionCallback(window,0,0);
+    Check(!cameraDragging && cameraPosition==dragEye, "Losing focus must cancel a drag");
+
+    ResetCamera();
+    ScrollCallback(window,0,2);
+    Check(cameraDistance<22, "Scrolling up must zoom in");
+    Check(DifferentPixels(initial,Frame("camera-zoom"))>10000, "Zoom must change scene scale");
+    ScrollCallback(window,0,-2);
+    Check(glm::length(cameraPosition-initialEye)<.001f, "Opposite wheel input must restore the view");
+    ScrollCallback(window,0,1000);
+    Check(Near(cameraDistance,MinCameraDistance), "Zoom in must stop before entering the scene");
+    ScrollCallback(window,0,-1000);
+    Check(Near(cameraDistance,MaxCameraDistance), "Zoom out must have a usable upper bound");
+    ResetCamera();
+    MouseButtonCallback(window,GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS,0);
+    CursorPositionCallback(window,previousCursorX,previousCursorY+10000);
+    Check(Near(cameraPitch,MaxCameraPitch) && Finite(GetViewTransform()), "Upward orbit must not flip over the top");
+    Frame("camera-high");
+    CursorPositionCallback(window,previousCursorX,previousCursorY-20000);
+    Check(Near(cameraPitch,MinCameraPitch) && cameraPosition.y>0 && Finite(GetViewTransform()),
+          "Downward orbit must stay above the floor with a valid view");
+    Frame("camera-low");
+
+    glm::vec3 sampledEye[2];
+    const int samples[] = {30,144};
+    for (int run = 0; run < 2; ++run)
+    {
+        ResetCamera();
+        MouseButtonCallback(window,GLFW_MOUSE_BUTTON_LEFT,GLFW_PRESS,0);
+        startX = previousCursorX; startY = previousCursorY;
+        for (int i = 1; i <= samples[run]; ++i)
+            CursorPositionCallback(window,startX+120.0*i/samples[run],startY+40.0*i/samples[run]);
+        sampledEye[run] = cameraPosition;
+    }
+    Check(glm::length(sampledEye[0]-sampledEye[1])<.001f, "Same drag distance must give the same view at different input rates");
+    Press(window,GLFW_KEY_S); Press(window,GLFW_KEY_R); UpdateAnimation(.5f);
+    glm::vec3 planet = GetPlanetPosition(0), light = GetLightPosition(), snow = snowflakes[0].position;
+    Press(window,GLFW_KEY_C);
+    Check(glm::length(cameraPosition-initialEye)<.001f && !cameraDragging, "c must reset only the camera and end dragging");
+    Check(snowFalling && lightOrbit && GetPlanetPosition(0)==planet && GetLightPosition()==light
+          && snowflakes[0].position==snow, "Camera reset must preserve snowfall, planets and lighting");
+    ResetObjects();
+    float horizontalProjection = GetProjectionTransform()[0][0];
+    FramebufferSizeCallback(window,480,640);
+    Check(Near(GetProjectionTransform()[0][0],horizontalProjection), "Portrait resize must preserve horizontal framing");
+    Check(inside(GetLightPosition()), "Portrait view must retain the initial light");
+    Frame("camera-portrait");
+    FramebufferSizeCallback(window,1000,562); Frame("camera-wide");
+    FramebufferSizeCallback(window,1000,750);
+    Check(DifferentPixels(initial,Frame("camera-reset"))==0, "Reset and resize back must restore the default view");
+}
 void CheckExercise(GLFWwindow* window)
 {
     ResetObjects();
@@ -190,6 +278,7 @@ void CheckExercise(GLFWwindow* window)
     Press(window,GLFW_KEY_I);
     Check(!snowStarted && !snowFalling && !lightOrbit && Near(lightIntensity,1), "i must reset animation and lighting");
     Check(DifferentPixels(initial,Frame("reset")) == 0, "Reset must restore the initial image");
+    CheckCamera(window);
     FramebufferSizeCallback(window,0,0); DrawScene();
     Check(glGetError() == GL_NO_ERROR, "Minimized window must not cause OpenGL errors");
     FramebufferSizeCallback(window,640,480); Frame("resized");

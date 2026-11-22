@@ -24,6 +24,11 @@ GLint modelLocation, viewProjectionLocation, normalLocation, colorLocation;
 GLint lightPositionLocation, lightColorLocation, eyeLocation, lightIntensityLocation, unlitLocation;
 int framebufferWidth = 1000, framebufferHeight = 750;
 glm::vec3 cameraPosition, cameraTarget(0);
+float cameraYaw = 20, cameraPitch = 32, cameraDistance = 22;
+constexpr float MinCameraPitch = 12, MaxCameraPitch = 75;
+constexpr float MinCameraDistance = 14, MaxCameraDistance = 36;
+bool cameraDragging = false;
+double previousCursorX = 0, previousCursorY = 0;
 float lightAngle = 0, lightRadius = 0, lightHeight = 7;
 float lightIntensity = 1;
 bool lightOrbit = false;
@@ -179,6 +184,53 @@ void main() {
     glEnable(GL_CULL_FACE);
     glCullFace(GL_BACK);
 }
+void UpdateCameraPosition()
+{
+    float yaw = glm::radians(cameraYaw), pitch = glm::radians(cameraPitch);
+    cameraPosition = cameraTarget + cameraDistance * glm::vec3(
+        std::cos(pitch) * std::sin(yaw), std::sin(pitch), std::cos(pitch) * std::cos(yaw));
+}
+void ResetCamera()
+{
+    // 장면 중심을 낮게 바라보고 고도를 올려 바닥과 세 궤도를 한눈에 구분한다.
+    cameraTarget = {0, 1, 0};
+    cameraYaw = 20;
+    cameraPitch = 32;
+    cameraDistance = 22;
+    cameraDragging = false;
+    UpdateCameraPosition();
+}
+void MouseButtonCallback(GLFWwindow* window, int button, int action, int)
+{
+    if (button != GLFW_MOUSE_BUTTON_LEFT) return;
+    cameraDragging = action == GLFW_PRESS;
+    // 드래그를 새로 시작할 때 기준점을 잡아 첫 움직임에서 시점이 튀지 않게 한다.
+    if (cameraDragging) glfwGetCursorPos(window, &previousCursorX, &previousCursorY);
+}
+void CursorPositionCallback(GLFWwindow*, double x, double y)
+{
+    if (cameraDragging)
+    {
+        // 마우스 이동량은 이미 입력 이벤트의 변위이므로 deltaTime을 곱하지 않는다.
+        cameraYaw = WrapAngle(cameraYaw - static_cast<float>(x - previousCursorX) * .25f);
+        cameraPitch = std::clamp(cameraPitch + static_cast<float>(y - previousCursorY) * .25f,
+                                 MinCameraPitch, MaxCameraPitch);
+        UpdateCameraPosition();
+    }
+    previousCursorX = x;
+    previousCursorY = y;
+}
+void ScrollCallback(GLFWwindow*, double, double yOffset)
+{
+    // 거리 비율로 확대하여 가까운 시점에서도 휠 한 칸이 지나치게 크게 움직이지 않는다.
+    cameraDistance = static_cast<float>(std::clamp(cameraDistance * std::exp(-.1 * yOffset),
+        static_cast<double>(MinCameraDistance), static_cast<double>(MaxCameraDistance)));
+    UpdateCameraPosition();
+}
+void WindowFocusCallback(GLFWwindow*, int focused)
+{
+    if (!focused) cameraDragging = false;
+}
 glm::mat4 GetViewTransform()
 {
     glm::vec3 direction = glm::normalize(cameraTarget - cameraPosition);
@@ -186,14 +238,21 @@ glm::mat4 GetViewTransform()
     glm::vec3 up = std::abs(direction.y) > 0.99f ? glm::vec3(0, 0, -1) : glm::vec3(0, 1, 0);
     return glm::lookAt(cameraPosition, cameraTarget, up);
 }
+glm::mat4 GetProjectionTransform()
+{
+    float aspect = static_cast<float>(std::max(framebufferWidth, 1)) / std::max(framebufferHeight, 1);
+    float halfAngle = std::tan(glm::radians(25.0f));
+    // 세로로 좁은 창에서는 수평 시야를 보존해 행성과 광원이 잘리지 않게 한다.
+    halfAngle *= std::max(1.0f, (4.0f / 3.0f) / aspect);
+    return glm::perspective(2 * std::atan(halfAngle), aspect, .1f, 200.0f);
+}
 void BeginFrame()
 {
     glViewport(0, 0, framebufferWidth, framebufferHeight);
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glUseProgram(program);
-    float aspect = static_cast<float>(std::max(framebufferWidth, 1)) / std::max(framebufferHeight, 1);
-    glm::mat4 viewProjection = glm::perspective(glm::radians(50.0f), aspect, .1f, 200.0f) * GetViewTransform();
+    glm::mat4 viewProjection = GetProjectionTransform() * GetViewTransform();
     glm::vec3 lightPosition = GetLightPosition(), lightColor(1.0f, .96f, .88f);
     glUniformMatrix4fv(viewProjectionLocation, 1, GL_FALSE, glm::value_ptr(viewProjection));
     glUniform3fv(lightPositionLocation, 1, glm::value_ptr(lightPosition));
@@ -313,8 +372,7 @@ void DeleteScene()
 }
 void ResetObjects()
 {
-    cameraPosition = {11, 9, 16};
-    cameraTarget = {0, 2.4f, 0};
+    ResetCamera();
     // 처음에는 화면 오른쪽 위에 광원이 보인다. n/f는 높이를 유지하며 반지름을 바꾼다.
     lightRadius = std::sqrt(52.0f);
     lightAngle = glm::degrees(std::atan2(6.0f, 4.0f));
@@ -356,6 +414,7 @@ void KeyCallback(GLFWwindow* window, int key, int, int action, int)
         lightIntensity = std::min(MaxLightIntensity, lightIntensity + .25f);
     else if (key == GLFW_KEY_MINUS || key == GLFW_KEY_KP_SUBTRACT)
         lightIntensity = std::max(0.0f, lightIntensity - .25f);
+    else if (key == GLFW_KEY_C) ResetCamera();
     else if (key == GLFW_KEY_I) ResetObjects();
 }
 void UpdateAnimation(float deltaTime)
@@ -397,6 +456,7 @@ void PrintControls()
     std::cout << "s: 눈 500개 낙하 시작/정지 (정지하면 현재 위치 유지)\n"
         << "r: 광원 y축 공전 시작/정지\n"
         << "n/f: 광원 가까이/멀리, +/-: 조명 세기 증가/감소 (0~3)\n"
+        << "마우스 왼쪽 드래그: 시점 회전, 휠: 확대/축소, c: 카메라만 초기화\n"
         << "i: 초기화, q/Esc: 종료. 행성 3개는 항상 공전합니다.\n";
 }
 
@@ -407,7 +467,7 @@ int main()
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     glfwWindowHint(GLFW_DEPTH_BITS, 24);
-    GLFWwindow* window = glfwCreateWindow(1000, 750, "1-29 Snow, Planets and Lighting", nullptr, nullptr);
+    GLFWwindow* window = glfwCreateWindow(1000, 750, "1-29 | Drag: orbit | Wheel: zoom | C: reset view", nullptr, nullptr);
     if (!window) { std::cerr << "창 생성 실패\n"; glfwTerminate(); return 1; }
     glfwMakeContextCurrent(window);
     glewExperimental = GL_TRUE;
@@ -428,6 +488,10 @@ int main()
         glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
         glfwSetFramebufferSizeCallback(window, FramebufferSizeCallback);
         glfwSetKeyCallback(window, KeyCallback);
+        glfwSetMouseButtonCallback(window, MouseButtonCallback);
+        glfwSetCursorPosCallback(window, CursorPositionCallback);
+        glfwSetScrollCallback(window, ScrollCallback);
+        glfwSetWindowFocusCallback(window, WindowFocusCallback);
         PrintControls();
         double previousTime = glfwGetTime();
         while (!glfwWindowShouldClose(window))

@@ -205,6 +205,11 @@
     <ClCompile Include="1-30.cpp">
       <ExcludedFromBuild>true</ExcludedFromBuild>
       <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="1-31.cpp">
+      <ExcludedFromBuild>true</ExcludedFromBuild>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">false</ExcludedFromBuild>
     </ClCompile>
     <ClCompile Include="1-5.cpp">
@@ -285,9 +290,9 @@
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
   <ItemGroup>
-    <TextureImage Include="textures\30-31\photo-*.jpg; textures\30-31\photo-*.png" />
+    <TextureImage Include="textures\30-31\photo-*.jpg; textures\30-31\photo-*.png; textures\30-31\background.png" />
   </ItemGroup>
-  <Target Name="CopyExerciseTextureImages" AfterTargets="Build" Condition="'$(Exercise)' == '' or '$(Exercise)' == '30'">
+  <Target Name="CopyExerciseTextureImages" AfterTargets="Build" Condition="'$(Exercise)' == '' or '$(Exercise)' == '30' or '$(Exercise)' == '31'">
     <Copy SourceFiles="@(TextureImage)" DestinationFolder="$(TargetDir)textures\30-31\" SkipUnchangedFiles="true" />
   </Target>
 </Project>

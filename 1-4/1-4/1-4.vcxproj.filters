@@ -78,6 +78,9 @@
     <ClCompile Include="1-29.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="1-30.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <None Include="1-13-vertex.glsl">
